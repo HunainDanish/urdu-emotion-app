@@ -56,13 +56,13 @@ st.markdown("""
 [data-testid="stExpandSidebarButton"], footer { display: none !important; }
 .block-container { padding-top: 1.4rem; padding-bottom: 3rem; max-width: 1100px; }
 
-.hero { background: var(--ink); color: #fff; border-radius: 18px; padding: 2.1rem 2.4rem 1.9rem;
-        display: grid; grid-template-columns: 1fr auto; gap: 1rem 2rem; align-items: end; }
+.hero { background: var(--ink); color: #fff; border-radius: 18px; padding: 2.1rem 2.4rem 1.9rem; overflow: hidden;
+        display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 1rem 2rem; align-items: end; }
 .hero h1 { color: #fff !important; font-size: 2.3rem; white-space: nowrap; line-height: 1.1; font-weight: 700; margin: 0; padding: 0;
            letter-spacing: -0.015em; }
 .hero p { color: #C9D6E4; font-size: 1.02rem; line-height: 1.55; margin: .7rem 0 0; max-width: 58ch; }
 .hero .ur { font-family: 'Noto Nastaliq Urdu', serif !important; direction: rtl; color: var(--gold);
-            font-size: 2.4rem; line-height: 2; white-space: nowrap; margin-bottom: -.6rem; padding: 0 .6rem 0 .2rem; }
+            font-size: clamp(1.7rem, 3vw, 2.4rem); line-height: 2; white-space: nowrap; margin-bottom: -.6rem; padding: 0 .6rem 0 .2rem; }
 .hero .bar { grid-column: 1 / -1; display: flex; height: 8px; border-radius: 4px; overflow: hidden; margin-top: .6rem; }
 .hero .bar span { flex: 1; }
 
@@ -93,6 +93,7 @@ st.markdown("""
 .how h3 { color: var(--text); font-size: 1.1rem; margin: 0 0 .4rem; padding: 0; }
 .how code { background: var(--paper); color: var(--ink); }
 .foot { color: var(--muted); font-size: .85rem; margin-top: 2.4rem; border-top: 1px solid var(--rule); padding-top: .9rem; }
+@media (max-width: 1180px) { .hero h1 { white-space: normal; font-size: 2rem; } }
 @media (max-width: 760px) {
   .hero { grid-template-columns: 1fr; padding: 1.5rem 1.3rem; }
   .hero .ur { font-size: 2rem; order: -1; }
