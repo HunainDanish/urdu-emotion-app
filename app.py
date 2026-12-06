@@ -1,10 +1,12 @@
 """Urdu podcast emotion trends: Streamlit app for Phase 2, Task 5.
 
 Upload a transcribed episode CSV with at least `start_s` and `transcript`.
-The app predicts one of 12 emotions per clip and shows the emotion arc over
-5-minute bins, a per-clip timeline, the strongest moments and a downloadable table.
+The app predicts one of 12 emotions per clip and shows the episode as an emotion
+barcode, the mood over 5-minute stretches, a per-emotion heatmap, the strongest
+moments and a downloadable table.
 """
 import hashlib
+import html
 import io
 import json
 import os
@@ -22,48 +24,81 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 MODEL_DIR = os.path.join(HERE, "model")
 REQUIRED = ["start_s", "transcript"]
 BIN_MIN = 5
+FONT = "IBM Plex Sans"
 
-# Colours grouped by meaning: warm = positive, red/violet = critical, blue = low, grey = neutral.
-PALETTE = {
-    "neutral": "#C3CAD3",
-    "happy": "#E3A21A", "excited": "#F2C94C", "hopeful": "#8DB255",
-    "anger": "#C8402F", "contempt": "#9C3D6B", "disgust": "#6E4A8E", "sarcastic": "#D9735B",
-    "sad": "#2F6DA3", "sympathetic": "#6FA3C9", "fear": "#3D4F7A",
-    "surprise": "#E07B2E",
+# Four families keep the charts readable; the heatmap still shows all 12 emotions.
+FAMILY = {
+    "happy": "Positive", "excited": "Positive", "hopeful": "Positive",
+    "anger": "Critical", "contempt": "Critical", "disgust": "Critical", "sarcastic": "Critical",
+    "sad": "Low", "sympathetic": "Low", "fear": "Low",
+    "surprise": "Surprise", "neutral": "Neutral",
 }
-ORDER = ["happy", "excited", "hopeful", "surprise", "sarcastic", "anger", "contempt", "disgust",
-         "fear", "sad", "sympathetic", "neutral"]
+FAMILY_COLOR = {"Positive": "#E2A013", "Critical": "#C63D2F", "Low": "#2E6FA7", "Surprise": "#7D5BA6",
+                "Neutral": "#DCE2EA"}
+FAMILY_NOTE = {"Positive": "happy, excited, hopeful", "Critical": "anger, contempt, disgust, sarcastic",
+               "Low": "sad, sympathetic, fear", "Surprise": "surprise"}
+FAMILIES = ["Positive", "Critical", "Low", "Surprise"]
+EMO_ORDER = ["happy", "excited", "hopeful", "anger", "contempt", "disgust", "sarcastic",
+             "sad", "sympathetic", "fear", "surprise"]
 
-st.set_page_config(page_title="Urdu podcast emotions", layout="wide")
+st.set_page_config(page_title="Urdu podcast emotions", layout="wide", initial_sidebar_state="collapsed")
 
 st.markdown("""
 <style>
-@import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=Noto+Nastaliq+Urdu:wght@400;600&display=swap');
-:root { --ink:#1D3B5C; --text:#1B2430; --muted:#5B6878; --rule:#D9DFE7; --paper:#F5F7FA; --turmeric:#D99A1E; }
-html, body, [class*="css"], .stMarkdown, .stText, button, input, label { font-family: 'IBM Plex Sans', sans-serif; }
-.block-container { padding-top: 2.2rem; max-width: 1180px; }
-h1, h2, h3 { font-family: 'IBM Plex Sans', sans-serif; color: var(--text); letter-spacing: -0.01em; }
-.masthead { display:flex; align-items:flex-end; justify-content:space-between; gap:1.5rem;
-            border-bottom: 2px solid var(--ink); padding-bottom: .9rem; margin-bottom: 1.4rem; }
-.masthead h1 { font-size: 2.1rem; font-weight: 700; margin: 0; padding: 0; line-height: 1.15; }
-.masthead p { color: var(--muted); margin: .35rem 0 0; max-width: 62ch; font-size: .98rem; }
-.urdu-title { font-family: 'Noto Nastaliq Urdu', serif; direction: rtl; font-size: 2.1rem; color: var(--ink);
-              line-height: 1.9; white-space: nowrap; }
-.summary { font-size: 1.22rem; line-height: 1.55; color: var(--text); max-width: 70ch; margin: .2rem 0 1.2rem; }
-.summary b { color: var(--ink); }
-.chip { display:inline-block; padding: .05rem .55rem; border-radius: 999px; font-size: .85rem; font-weight: 600;
-        color: #fff; vertical-align: middle; }
-.moment { border-left: 4px solid var(--c); background: #fff; padding: .8rem 1rem .6rem; margin-bottom: .8rem;
-          border-radius: 0 6px 6px 0; }
-.moment .meta { font-size: .85rem; color: var(--muted); }
-.moment .ur { font-family: 'Noto Nastaliq Urdu', serif; direction: rtl; text-align: right; font-size: 1.05rem;
-              line-height: 2.3; color: var(--text); margin-top: .3rem; }
-.empty { background:#fff; border: 1px dashed var(--rule); border-radius: 8px; padding: 1.4rem 1.6rem; max-width: 760px; }
-.empty h3 { margin-top: 0; }
-.empty code { background: var(--paper); }
-section[data-testid="stSidebar"] { border-right: 1px solid var(--rule); }
-.small { font-size: .86rem; color: var(--muted); line-height: 1.5; }
-@media (max-width: 760px) { .masthead { flex-direction: column; align-items: flex-start; } .urdu-title { font-size: 1.6rem; } }
+@import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=Noto+Nastaliq+Urdu:wght@500;700&display=swap');
+:root { --ink:#17324F; --ink2:#244A70; --text:#1A2433; --muted:#5A6779; --rule:#DDE3EA; --paper:#F4F6F9;
+        --gold:#E2A013; }
+.stApp, .stApp p, .stApp li, .stApp label, .stApp h1, .stApp h2, .stApp h3, .stApp h4,
+.stApp button, .stApp input, .stApp small, [data-testid="stMarkdownContainer"] {
+  font-family: 'IBM Plex Sans', system-ui, sans-serif !important; }
+[data-testid="stHeader"] { background: transparent; height: 0; }
+[data-testid="stToolbar"], [data-testid="stDecoration"], [data-testid="stSidebarCollapsedControl"],
+[data-testid="stExpandSidebarButton"], footer { display: none !important; }
+.block-container { padding-top: 1.4rem; padding-bottom: 3rem; max-width: 1100px; }
+
+.hero { background: var(--ink); color: #fff; border-radius: 18px; padding: 2.1rem 2.4rem 1.9rem;
+        display: grid; grid-template-columns: 1fr auto; gap: 1rem 2rem; align-items: end; }
+.hero h1 { color: #fff !important; font-size: 2.3rem; white-space: nowrap; line-height: 1.1; font-weight: 700; margin: 0; padding: 0;
+           letter-spacing: -0.015em; }
+.hero p { color: #C9D6E4; font-size: 1.02rem; line-height: 1.55; margin: .7rem 0 0; max-width: 58ch; }
+.hero .ur { font-family: 'Noto Nastaliq Urdu', serif !important; direction: rtl; color: var(--gold);
+            font-size: 2.4rem; line-height: 2; white-space: nowrap; margin-bottom: -.6rem; padding: 0 .6rem 0 .2rem; }
+.hero .bar { grid-column: 1 / -1; display: flex; height: 8px; border-radius: 4px; overflow: hidden; margin-top: .6rem; }
+.hero .bar span { flex: 1; }
+
+[data-testid="stFileUploader"] { margin-top: 1.1rem; }
+[data-testid="stFileUploaderDropzone"] { background: #fff; border: 1.5px dashed #9DB0C5; border-radius: 14px;
+                                         padding: 1rem 1.3rem; }
+[data-testid="stFileUploader"] label p { font-weight: 600; color: var(--text); }
+
+.lede { font-size: 1.3rem; line-height: 1.6; color: var(--text); margin: 1.8rem 0 .4rem; max-width: 72ch; }
+.lede b { color: var(--ink); }
+.chip { display:inline-block; padding: .08rem .6rem; border-radius: 999px; font-size: .9rem; font-weight: 600;
+        color: #fff; vertical-align: 2px; }
+.sec { margin: 2.2rem 0 .2rem; }
+.sec h3 { font-size: 1.15rem; font-weight: 700; margin: 0; padding: 0; color: var(--text); }
+.sec p { color: var(--muted); font-size: .93rem; margin: .25rem 0 0; max-width: 75ch; }
+.key { display:flex; flex-wrap:wrap; gap: .4rem 1.3rem; margin: .7rem 0 .2rem; font-size: .88rem; color: var(--muted); }
+.key i { display:inline-block; width: 12px; height: 12px; border-radius: 3px; margin-right: .4rem; vertical-align: -1px; }
+.key b { color: var(--text); font-weight: 600; margin-right: .3rem; }
+
+.moment { background: #fff; border: 1px solid var(--rule); border-top: 5px solid var(--c); border-radius: 12px;
+          padding: .9rem 1.1rem 1rem; height: 100%; }
+.moment .meta { font-size: .84rem; color: var(--muted); display:flex; flex-wrap: wrap; gap: .35rem .6rem;
+                align-items: center; }
+.moment .ur { font-family: 'Noto Nastaliq Urdu', serif !important; direction: rtl; text-align: right;
+              font-size: 1.02rem; line-height: 2.35; color: var(--text); margin-top: .5rem; }
+.how { background: #fff; border: 1px solid var(--rule); border-radius: 14px; padding: 1.3rem 1.5rem; margin-top: 1.6rem;
+       color: var(--muted); font-size: .95rem; line-height: 1.6; }
+.how h3 { color: var(--text); font-size: 1.1rem; margin: 0 0 .4rem; padding: 0; }
+.how code { background: var(--paper); color: var(--ink); }
+.foot { color: var(--muted); font-size: .85rem; margin-top: 2.4rem; border-top: 1px solid var(--rule); padding-top: .9rem; }
+@media (max-width: 760px) {
+  .hero { grid-template-columns: 1fr; padding: 1.5rem 1.3rem; }
+  .hero .ur { font-size: 2rem; order: -1; }
+  .hero h1 { font-size: 1.7rem; white-space: normal; }
+  .lede { font-size: 1.12rem; }
+}
 </style>
 """, unsafe_allow_html=True)
 
@@ -157,54 +192,65 @@ def mmss(sec):
 
 
 def chip(label):
-    fg = "#1B2430" if label in ("excited", "neutral", "happy") else "#fff"
-    return f'<span class="chip" style="background:{PALETTE[label]};color:{fg}">{label}</span>'
+    fam = FAMILY[label]
+    fg = "#1A2433" if fam in ("Positive", "Neutral") else "#fff"
+    return f'<span class="chip" style="background:{FAMILY_COLOR[fam]};color:{fg}">{label}</span>'
 
 
-# sidebar
-cfg_meta = json.load(open(os.path.join(MODEL_DIR, "config.json"), encoding="utf-8"))
-with st.sidebar:
-    st.subheader("Episode file")
-    up = st.file_uploader("CSV with `start_s` and `transcript`", type=["csv"], label_visibility="visible")
-    show_neutral = st.toggle("Include neutral in the arc", value=False)
-    st.divider()
-    st.markdown(
-        f"""<div class="small">
-        <b>How it works.</b> Each clip's Urdu transcript is embedded with multilingual MiniLM and classified
-        into 12 emotions by a small neural network trained on human labels (focal loss with a class-balanced
-        sampler). On unseen episodes it reaches macro-F1 {cfg_meta.get('test_macro_f1', 0):.2f} across the 12 classes,
-        so read single clips with care and trends with more confidence.<br><br>
-        Runs on CPU; about 15&nbsp;s for 150 clips after the model has loaded.
-        </div>""", unsafe_allow_html=True)
+def section(title, note):
+    st.markdown(f'<div class="sec"><h3>{title}</h3><p>{note}</p></div>', unsafe_allow_html=True)
+
+
+def family_key(with_neutral=False):
+    fams = FAMILIES + (["Neutral"] if with_neutral else [])
+    items = "".join(
+        f'<span><i style="background:{FAMILY_COLOR[f]}"></i><b>{f}</b>{FAMILY_NOTE.get(f, "no clear emotion")}</span>'
+        for f in fams)
+    st.markdown(f'<div class="key">{items}</div>', unsafe_allow_html=True)
+
+
+def styled(chart):
+    return (chart.properties(padding={"left": 14, "right": 8, "top": 6, "bottom": 4})
+            .configure(font=FONT, background="transparent")
+            .configure_view(strokeWidth=0)
+            .configure_axis(labelColor="#5A6779", titleColor="#5A6779", gridColor="#E8ECF1", domainColor="#C9D2DD",
+                            tickColor="#C9D2DD", labelFontSize=12, titleFontSize=12, titleFontWeight=500))
+
 
 # header
-st.markdown("""
-<div class="masthead">
+stripe = "".join(f'<span style="background:{FAMILY_COLOR[f]}"></span>' for f in FAMILIES)
+st.markdown(f"""
+<div class="hero">
   <div>
     <h1>Emotion arc of an Urdu podcast</h1>
-    <p>Upload one transcribed episode to see which emotions its speakers express, and how that mix changes
-    from the first minute to the last.</p>
+    <p>Upload one transcribed episode. Every clip is read for emotion, and the whole episode is laid out
+    so you can see where the conversation turns hopeful, heated or heavy.</p>
   </div>
-  <div class="urdu-title">پوڈکاسٹ کے جذبات</div>
+  <div class="ur">پوڈکاسٹ کے جذبات</div>
+  <div class="bar">{stripe}</div>
 </div>
 """, unsafe_allow_html=True)
 
-# input
+up = st.file_uploader("Episode file (CSV with start_s and transcript)", type=["csv"])
+
 source = up
 demo_path = os.environ.get("DEMO_CSV")  # local preview only; not set on the hosted app
 if source is None and demo_path and os.path.exists(demo_path):
     source = demo_path
 
+cfg_meta = json.load(open(os.path.join(MODEL_DIR, "config.json"), encoding="utf-8"))
 if source is None:
-    st.markdown("""
-<div class="empty">
-<h3>Start with an episode file</h3>
-<p>Use the <b>Episode file</b> box on the left. The CSV needs one row per clip with:</p>
-<ul>
-<li><code>start_s</code>: when the clip starts, in seconds from the beginning of the episode</li>
-<li><code>transcript</code>: the Urdu text of the clip</li>
-</ul>
-<p class="small">Other columns such as <code>speaker</code> or <code>end_s</code> are kept and appear in the downloaded results.</p>
+    st.markdown(f"""
+<div class="how">
+<h3>What the file needs</h3>
+One row per clip, saved as CSV (UTF-8), with two columns:
+<code>start_s</code>, when the clip starts in seconds, and <code>transcript</code>, the Urdu text of the clip.
+Other columns such as <code>speaker</code> or <code>end_s</code> are kept and come back in the download.
+<br><br>
+<b>How it reads emotion.</b> Each transcript is embedded with multilingual MiniLM and sorted into 12 emotions by a
+small neural network trained on human labels. On episodes it never saw, it scores macro-F1
+{cfg_meta.get('test_macro_f1', 0):.2f} across the 12 classes: trust the overall pattern more than any single clip.
+About 15 seconds for 150 clips on a CPU, plus a one-time model load.
 </div>""", unsafe_allow_html=True)
     st.stop()
 
@@ -232,7 +278,7 @@ if bad:
 df = df.sort_values("start_s").reset_index(drop=True)
 df["transcript"] = df["transcript"].fillna("").astype(str)
 
-# predict
+# predict (results are reused when only a view option changes)
 cfg, tok, enc, clf = load_models()
 labels = cfg["labels"]
 texts = df["transcript"].map(collapse_loops).tolist()
@@ -249,104 +295,134 @@ else:
     if len(store) >= 20:
         store.pop(next(iter(store)))
     store[key] = (probs, elapsed)
-df["predicted_emotion"] = [labels[i] for i in probs.argmax(1)]
-df["confidence"] = probs.max(1).round(3)
-df["minute"] = (df["start_s"] / 60).round(2)
-df["time"] = df["start_s"].map(mmss)
 
-# summary sentence
-emo = df[df.predicted_emotion != "neutral"]
-share_emo = len(emo) / len(df)
-length_min = df["start_s"].max() / 60
+df["predicted_emotion"] = [labels[i] for i in probs.argmax(1)]
+df["family"] = df["predicted_emotion"].map(FAMILY)
+df["confidence"] = probs.max(1).round(3)
+df["minute"] = df["start_s"] / 60
+nxt = df["start_s"].shift(-1)
+end = pd.to_numeric(df["end_s"], errors="coerce") if "end_s" in df else nxt
+df["end_min"] = end.fillna(nxt).fillna(df["start_s"] + 20) / 60
+df["time"] = df["start_s"].map(mmss)
+df["preview"] = df["transcript"].str.slice(0, 160)
+
+# lede
+emo = df[df.family != "Neutral"]
+length_min = max(df["end_min"].max(), 1)
 if len(emo):
     top = emo.predicted_emotion.value_counts()
-    second = f", then {chip(top.index[1])}" if len(top) > 1 else ""
-    lead = f"most often {chip(top.index[0])}{second}"
+    second = f" and {chip(top.index[1])}" if len(top) > 1 else ""
+    lead = f"mostly {chip(top.index[0])}{second}"
 else:
     lead = "none of them clearly emotional"
 st.markdown(
-    f'<p class="summary"><b>{len(df)} clips</b> over <b>{length_min:.0f} minutes</b>. '
-    f'<b>{share_emo:.0%}</b> of the clips carry an emotion, {lead}. '
-    f'<span class="small">Classified in {elapsed:.0f}&nbsp;s.</span></p>', unsafe_allow_html=True)
+    f'<p class="lede"><b>{len(df)} clips</b> across <b>{length_min:.0f} minutes</b>. '
+    f'<b>{len(emo) / len(df):.0%}</b> of them carry an emotion, {lead}.</p>', unsafe_allow_html=True)
 
-# tabs
-tab_arc, tab_time, tab_clips = st.tabs(["Emotion arc", "Clip timeline", "All clips"])
+# barcode: the whole episode, one bar per clip
+section("The episode at a glance",
+        "Each bar is one clip, in order, coloured by the emotion family it was read as. Pale bars are neutral. "
+        "Hover a bar for its time and text.")
+family_key(with_neutral=True)
+code = alt.Chart(df).mark_rect(stroke="#fff", strokeWidth=0.6).encode(
+    x=alt.X("minute:Q", title=None, scale=alt.Scale(domain=[0, length_min], nice=False),
+            axis=alt.Axis(tickMinStep=5, grid=False, labelExpr="datum.value + ' min'")),
+    x2="end_min:Q",
+    y=alt.value(0), y2=alt.value(56),
+    color=alt.Color("family:N", legend=None,
+                    scale=alt.Scale(domain=list(FAMILY_COLOR), range=list(FAMILY_COLOR.values()))),
+    tooltip=[alt.Tooltip("time:N", title="Starts at"), alt.Tooltip("predicted_emotion:N", title="Emotion"),
+             alt.Tooltip("confidence:Q", title="Confidence", format=".0%"), alt.Tooltip("preview:N", title="Text")],
+).properties(height=56)
+st.altair_chart(styled(code), width="stretch")
 
+# mood over time by family
 df["bin"] = (df["start_s"] // (BIN_MIN * 60)).astype(int) * BIN_MIN
-share = (df.groupby(["bin", "predicted_emotion"]).size()
-         .groupby(level=0).transform(lambda s: s / s.sum()).rename("share").reset_index())
-full = pd.MultiIndex.from_product([sorted(df["bin"].unique()), labels], names=["bin", "predicted_emotion"])
-share = share.set_index(["bin", "predicted_emotion"]).reindex(full, fill_value=0).reset_index()
-share["bin_label"] = share["bin"].map(lambda b: f"{b}–{b + BIN_MIN} min")
-plot = share if show_neutral else share[share.predicted_emotion != "neutral"]
-present = [l for l in ORDER if l in set(plot.loc[plot.share > 0, "predicted_emotion"])]
-plot = plot[plot.predicted_emotion.isin(present)]
-plot["order"] = plot.predicted_emotion.map({l: i for i, l in enumerate(ORDER)})
+bins = sorted(df["bin"].unique())
+fam_share = (pd.crosstab(df["bin"], df["family"], normalize="index")
+             .reindex(index=bins, columns=FAMILIES + ["Neutral"], fill_value=0))
+long = fam_share.reset_index().melt(id_vars="bin", var_name="family", value_name="share")
+long["mid"] = long["bin"] + BIN_MIN / 2
+long["stretch"] = long["bin"].map(lambda b: f"{b}–{b + BIN_MIN} min")
 
-axis_cfg = dict(labelFont="IBM Plex Sans", titleFont="IBM Plex Sans", labelColor="#5B6878",
-                titleColor="#5B6878", gridColor="#E6EAF0", domainColor="#D9DFE7", tickColor="#D9DFE7")
+section("How the mood moves",
+        "Share of clips in each 5-minute stretch that fall in each emotion family. "
+        "The rest of each stretch is neutral.")
+show_neutral = st.toggle("Show neutral clips too", value=False)
+fams = FAMILIES + (["Neutral"] if show_neutral else [])
+plot = long[long.family.isin(fams)].copy()
+plot["order"] = plot.family.map({f: i for i, f in enumerate(fams)})
+mood = alt.Chart(plot).mark_area(interpolate="monotone", opacity=0.95).encode(
+    x=alt.X("mid:Q", title="minutes from the start",
+            scale=alt.Scale(domain=[float(long.mid.min()), float(long.mid.max())], nice=False),
+            axis=alt.Axis(tickMinStep=5)),
+    y=alt.Y("share:Q", stack="zero", title=None, axis=alt.Axis(format="%", tickCount=5),
+            scale=alt.Scale(domain=[0, 1] if show_neutral else [0, max(0.2, float(
+                plot.groupby("bin").share.sum().max()) * 1.1)])),
+    color=alt.Color("family:N", legend=None, sort=fams,
+                    scale=alt.Scale(domain=fams, range=[FAMILY_COLOR[f] for f in fams])),
+    order=alt.Order("order:Q"),
+    tooltip=[alt.Tooltip("stretch:N", title="Stretch"), alt.Tooltip("family:N", title="Family"),
+             alt.Tooltip("share:Q", title="Share of clips", format=".0%")],
+).properties(height=300)
+st.altair_chart(styled(mood), width="stretch")
 
-with tab_arc:
-    st.markdown(
-        '<p class="small">Share of clips in each 5-minute stretch of the episode, by predicted emotion. '
-        + ("Neutral clips are included." if show_neutral else
-           "Neutral clips are left out so the emotional ones are visible; switch them on in the sidebar.")
-        + "</p>", unsafe_allow_html=True)
-    color = alt.Color("predicted_emotion:N", title=None, sort=present,
-                      scale=alt.Scale(domain=present, range=[PALETTE[l] for l in present]),
-                      legend=alt.Legend(orient="bottom", columns=6, labelFont="IBM Plex Sans", symbolType="square"))
-    arc = alt.Chart(plot).mark_area(interpolate="monotone", opacity=0.92, line={"strokeWidth": 0.6, "color": "#fff"}).encode(
-        x=alt.X("bin:Q", title="minutes from the start", axis=alt.Axis(tickMinStep=BIN_MIN, **axis_cfg)),
-        y=alt.Y("share:Q", stack="zero", title="share of clips", axis=alt.Axis(format="%", **axis_cfg)),
-        color=color, order=alt.Order("order:Q"),
-        tooltip=[alt.Tooltip("bin_label:N", title="Stretch"), alt.Tooltip("predicted_emotion:N", title="Emotion"),
-                 alt.Tooltip("share:Q", title="Share", format=".0%")],
-    ).properties(height=360).configure_view(strokeWidth=0)
-    st.altair_chart(arc, width="stretch")
+# heatmap with every emotion
+section("Every emotion, stretch by stretch",
+        "Darker cells mean more of that stretch's clips were read as that emotion.")
+emo_share = (pd.crosstab(df["bin"], df["predicted_emotion"], normalize="index")
+             .reindex(index=bins, columns=EMO_ORDER, fill_value=0))
+hm = emo_share.reset_index().melt(id_vars="bin", var_name="emotion", value_name="share")
+hm["family"] = hm.emotion.map(FAMILY)
+hm["stretch"] = hm["bin"].map(lambda b: f"{b}–{b + BIN_MIN}")
+heat = alt.Chart(hm).mark_rect(cornerRadius=3, stroke="#F4F6F9", strokeWidth=2).encode(
+    x=alt.X("stretch:N", title="minutes from the start", sort=[f"{b}–{b + BIN_MIN}" for b in bins],
+            axis=alt.Axis(labelAngle=0, grid=False, domain=False, ticks=False)),
+    y=alt.Y("emotion:N", title=None, sort=EMO_ORDER, axis=alt.Axis(grid=False, domain=False, ticks=False)),
+    color=alt.Color("family:N", legend=None,
+                    scale=alt.Scale(domain=list(FAMILY_COLOR), range=list(FAMILY_COLOR.values()))),
+    opacity=alt.Opacity("share:Q", legend=None, scale=alt.Scale(domain=[0, max(0.25, float(hm.share.max()))],
+                                                                range=[0.04, 1])),
+    tooltip=[alt.Tooltip("stretch:N", title="Minutes"), alt.Tooltip("emotion:N", title="Emotion"),
+             alt.Tooltip("share:Q", title="Share of clips", format=".0%")],
+).properties(height=28 * len(EMO_ORDER))
+st.altair_chart(styled(heat), width="stretch")
 
-    st.markdown("#### Strongest moments")
-    st.markdown('<p class="small">The three emotional clips the model is most confident about.</p>',
-                unsafe_allow_html=True)
-    best = emo.sort_values("confidence", ascending=False).head(3)
-    if best.empty:
-        st.info("No clip in this episode was predicted as emotional.")
-    for _, r in best.iterrows():
-        speaker = f", {r['speaker']}" if "speaker" in r and pd.notna(r.get("speaker")) else ""
-        text = r["transcript"][:420] + ("…" if len(r["transcript"]) > 420 else "")
-        st.markdown(
-            f'<div class="moment" style="--c:{PALETTE[r.predicted_emotion]}">'
-            f'<div class="meta">{chip(r.predicted_emotion)}&nbsp; at {r["time"]}{speaker}'
-            f', confidence {r.confidence:.0%}</div>'
+# strongest moments
+section("Strongest moments", "The three emotional clips the model is most sure about.")
+best = emo.sort_values("confidence", ascending=False).head(3)
+if best.empty:
+    st.info("No clip in this episode was read as emotional, so there are no moments to show.")
+else:
+    cols = st.columns(len(best), gap="medium")
+    for col, (_, r) in zip(cols, best.iterrows()):
+        speaker = f", {html.escape(str(r['speaker']))}" if "speaker" in r and pd.notna(r.get("speaker")) else ""
+        text = html.escape(r["transcript"][:300]) + ("…" if len(r["transcript"]) > 300 else "")
+        col.markdown(
+            f'<div class="moment" style="--c:{FAMILY_COLOR[r.family]}">'
+            f'<div class="meta">{chip(r.predicted_emotion)}<span>{r["time"]}{speaker}, {r.confidence:.0%} sure</span></div>'
             f'<div class="ur">{text}</div></div>', unsafe_allow_html=True)
 
-with tab_time:
-    st.markdown('<p class="small">Each dot is one clip, placed at its start time. Paler dots are less certain '
-                'predictions. Hover for the transcript.</p>', unsafe_allow_html=True)
-    rows = [l for l in ORDER if l in set(df.predicted_emotion)]
-    tl = alt.Chart(df).mark_circle(size=90).encode(
-        x=alt.X("minute:Q", title="minutes from the start", axis=alt.Axis(**axis_cfg)),
-        y=alt.Y("predicted_emotion:N", title=None, sort=rows, axis=alt.Axis(**axis_cfg)),
-        color=alt.Color("predicted_emotion:N", legend=None,
-                        scale=alt.Scale(domain=list(PALETTE), range=list(PALETTE.values()))),
-        opacity=alt.Opacity("confidence:Q", legend=None, scale=alt.Scale(domain=[0.15, 0.8], range=[0.25, 1])),
-        tooltip=[alt.Tooltip("time:N", title="Starts at"), alt.Tooltip("predicted_emotion:N", title="Emotion"),
-                 alt.Tooltip("confidence:Q", format=".0%"), alt.Tooltip("transcript:N")],
-    ).properties(height=34 * len(rows) + 40).configure_view(strokeWidth=0)
-    st.altair_chart(tl, width="stretch")
-
-with tab_clips:
-    show = [c for c in ["time", "speaker", "predicted_emotion", "confidence", "transcript"] if c in df]
+# table and download
+section("All clips", "Every clip with its predicted emotion. Download the table to keep the results.")
+show = [c for c in ["time", "speaker", "predicted_emotion", "confidence", "transcript"] if c in df]
+with st.expander(f"Show all {len(df)} clips"):
     st.dataframe(
         df[show], width="stretch", height=420, hide_index=True,
         column_config={
             "time": st.column_config.TextColumn("Starts at", width="small"),
             "speaker": st.column_config.TextColumn("Speaker", width="small"),
             "predicted_emotion": st.column_config.TextColumn("Emotion", width="small"),
-            "confidence": st.column_config.ProgressColumn("Confidence", min_value=0, max_value=1, format="percent", width="small"),
+            "confidence": st.column_config.ProgressColumn("Confidence", min_value=0, max_value=1,
+                                                          format="percent", width="small"),
             "transcript": st.column_config.TextColumn("Transcript", width="large"),
         })
-
 buf = io.StringIO()
-df.drop(columns=["bin", "time"]).to_csv(buf, index=False)
+df.drop(columns=["bin", "time", "preview", "end_min", "minute"]).to_csv(buf, index=False)
 st.download_button("Download predictions (CSV)", buf.getvalue().encode("utf-8-sig"),
                    file_name="emotion_predictions.csv", mime="text/csv", type="primary")
+
+st.markdown(
+    f'<div class="foot">Text-only model: multilingual MiniLM embeddings and a neural classifier trained on human '
+    f'labels, macro-F1 {cfg_meta.get("test_macro_f1", 0):.2f} on unseen episodes. '
+    f'This episode took {elapsed:.0f} s to classify.</div>', unsafe_allow_html=True)
